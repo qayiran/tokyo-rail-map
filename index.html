@@ -1,0 +1,1504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f3f4f6" />
+  <meta name="description" content="Interactive monochrome Greater Tokyo rail map. Hover or tap any of 119 railway, subway, and Shinkansen lines to illuminate its route and name." />
+  <title>Greater Tokyo Interactive Rail Map</title>
+  <style>
+    :root {
+      --bg: #e9ecef;
+      --surface: rgba(255, 255, 255, 0.93);
+      --border: rgba(15, 23, 42, 0.11);
+      --text: #0f172a;
+      --muted: #64748b;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.11), 0 2px 6px rgba(15, 23, 42, 0.05);
+      --radius: 14px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      background: var(--bg);
+      touch-action: none;
+    }
+    #viewport.dragging { cursor: grabbing; }
+    #viewport.hovering-line { cursor: pointer; }
+
+    canvas#mapCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Top-left HUD header & live hovered line indicator */
+    .hud-top {
+      position: fixed;
+      top: calc(14px + var(--safe-t));
+      left: calc(14px + var(--safe-l));
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: calc(100vw - 28px - var(--safe-l) - var(--safe-r));
+      pointer-events: none;
+      transition: max-width 0.2s ease;
+    }
+    body.drawer-open .hud-top {
+      max-width: calc(100vw - 356px - var(--safe-l));
+    }
+
+    .hud-card {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 14px;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      min-height: 48px;
+      max-width: 100%;
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: #0f172a;
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 12px;
+      letter-spacing: -0.03em;
+      flex-shrink: 0;
+      transition: background 0.16s ease;
+    }
+
+    .hud-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .hud-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .active-indicator {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      padding-left: 11px;
+      margin-left: 2px;
+      border-left: 1px solid var(--border);
+      min-width: 0;
+    }
+    .active-indicator.visible { display: flex; }
+
+    .swatch-pill {
+      width: 13px;
+      height: 13px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+    }
+
+    .active-line-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .active-line-op {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      background: rgba(15, 23, 42, 0.06);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Pinned lines chips bar */
+    .pinned-bar {
+      pointer-events: auto;
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      max-width: 680px;
+    }
+    .pinned-bar.visible { display: flex; }
+
+    .pin-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .pin-chip:hover { background: #fff; transform: translateY(-1px); }
+    .pin-chip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .pin-chip .x { margin-left: 2px; color: var(--muted); font-weight: 700; }
+
+    .pin-clear {
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: #fff;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pin-clear:hover { background: #1e293b; }
+
+    /* Desktop floating cursor tooltip */
+    #tooltip {
+      position: fixed;
+      z-index: 35;
+      pointer-events: none;
+      opacity: 0;
+      transform: translate3d(0, 0, 0) scale(0.96);
+      transition: opacity 0.09s ease, transform 0.09s ease;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 13px;
+      background: rgba(15, 23, 42, 0.94);
+      color: #fff;
+      border-radius: 10px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      white-space: nowrap;
+    }
+    #tooltip.visible {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    #tooltip .tt-bar { width: 5px; height: 26px; border-radius: 3px; flex-shrink: 0; }
+    #tooltip .tt-name { font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; }
+    #tooltip .tt-op { font-size: 11px; color: rgba(255, 255, 255, 0.70); margin-top: 2px; }
+
+    /* Touch / Mobile Selected Line Info Bar (appears cleanly above bottom controls) */
+    #touchCard {
+      position: fixed;
+      left: calc(12px + var(--safe-l));
+      right: calc(12px + var(--safe-r));
+      bottom: calc(68px + var(--safe-b));
+      z-index: 23;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: #fff;
+      border-radius: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+      transform: translateY(18px);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+    }
+    #touchCard.visible {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #touchCard .tc-bar { width: 6px; height: 32px; border-radius: 3px; flex-shrink: 0; }
+    #touchCard .tc-info { flex: 1; min-width: 0; }
+    #touchCard .tc-name {
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #touchCard .tc-op {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.72);
+      margin-top: 1px;
+    }
+    #touchCard .tc-btn {
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    #touchCard .tc-btn.pinned {
+      background: #fff;
+      color: #0f172a;
+      border-color: #fff;
+    }
+    #touchCard .tc-close {
+      border: none;
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      font-size: 17px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    /* Bottom-right controls */
+    .controls {
+      position: fixed;
+      right: calc(14px + var(--safe-r));
+      bottom: calc(14px + var(--safe-b));
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 13px;
+      min-height: 40px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .ctrl-btn:hover { background: rgba(15, 23, 42, 0.06); }
+    .ctrl-btn.active { background: #0f172a; color: #ffffff; }
+    .ctrl-sep { width: 1px; height: 20px; background: var(--border); }
+
+    .zoom-readout {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 0 7px;
+      min-width: 46px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Collapsible Line Directory Drawer (Side panel on desktop, bottom sheet on mobile) */
+    .drawer {
+      position: fixed;
+      top: calc(14px + var(--safe-t));
+      right: calc(14px + var(--safe-r));
+      bottom: calc(68px + var(--safe-b));
+      width: 312px;
+      max-width: calc(100vw - 28px);
+      z-index: 28;
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateX(calc(100% + 28px));
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+    }
+    .drawer.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer-handle {
+      display: none;
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.18);
+      margin: 8px auto 2px;
+      flex-shrink: 0;
+    }
+
+    .drawer-head {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .drawer-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .drawer-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+
+    .drawer-close {
+      border: none;
+      background: rgba(15, 23, 42, 0.06);
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 17px;
+      color: var(--text);
+      display: grid;
+      place-items: center;
+    }
+    .drawer-close:hover { background: rgba(15, 23, 42, 0.12); }
+
+    .search-input {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.92);
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--text);
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .search-input:focus { border-color: #0f172a; background: #fff; }
+
+    .op-filters {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .op-filters::-webkit-scrollbar { display: none; }
+
+    .op-pill {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.8);
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .op-pill.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+
+    .line-list {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 6px;
+    }
+
+    .line-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      min-height: 40px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.1s ease;
+    }
+    .line-row:hover { background: rgba(15, 23, 42, 0.06); }
+    .line-row.pinned { background: rgba(15, 23, 42, 0.09); }
+
+    .line-row .sw {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      flex-shrink: 0;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+    }
+    .line-row .nm {
+      font-size: 13px;
+      font-weight: 600;
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .line-row .op { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .line-row .pin-dot { width: 6px; height: 6px; border-radius: 50%; background: #0f172a; display: none; }
+    .line-row.pinned .pin-dot { display: block; }
+
+    /* Loading splash */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: #f3f4f6;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      transition: opacity 0.25s ease;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 30px;
+      height: 30px;
+      border: 3px solid rgba(15, 23, 42, 0.12);
+      border-top-color: #0f172a;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loader p { font-size: 13px; color: var(--muted); font-weight: 500; }
+
+    /* Mobile layout: bottom sheet drawer, compact dock, full touch ergonomics */
+    @media (max-width: 720px) {
+      body.drawer-open .hud-top {
+        max-width: calc(100vw - 24px - var(--safe-l) - var(--safe-r));
+      }
+      .hud-top {
+        top: calc(10px + var(--safe-t));
+        left: calc(10px + var(--safe-l));
+        max-width: calc(100vw - 20px - var(--safe-l) - var(--safe-r));
+      }
+      .hud-card { padding: 8px 12px; min-height: 44px; gap: 9px; }
+      .brand-icon { width: 26px; height: 26px; font-size: 11px; border-radius: 7px; }
+      .hud-title { font-size: 13.5px; }
+      .hud-sub { font-size: 11px; }
+      .active-indicator { display: none !important; } /* shown cleanly in #touchCard on mobile */
+      .pinned-bar { max-width: 100%; }
+      .pin-chip { padding: 5px 9px; font-size: 11.5px; }
+
+      .controls {
+        left: calc(10px + var(--safe-l));
+        right: calc(10px + var(--safe-r));
+        bottom: calc(10px + var(--safe-b));
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .ctrl-btn { padding: 10px 11px; min-height: 42px; font-size: 12.5px; }
+      .zoom-readout { display: none; }
+
+      .drawer {
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        max-width: 100%;
+        height: 68dvh;
+        max-height: 68dvh;
+        border-radius: 18px 18px 0 0;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+        padding-bottom: var(--safe-b);
+        transform: translateY(105%);
+      }
+      .drawer.open { transform: translateY(0); }
+      .drawer-handle { display: block; }
+      .line-row { min-height: 44px; padding: 10px 12px; }
+      #tooltip { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loader">
+    <div class="spinner"></div>
+    <p id="loaderMsg">Loading Greater Tokyo Rail Network…</p>
+  </div>
+
+  <div id="viewport">
+    <canvas id="mapCanvas"></canvas>
+  </div>
+
+  <div class="hud-top">
+    <div class="hud-card">
+      <div class="brand-icon" id="brandBadge">TYO</div>
+      <div class="hud-titles">
+        <div class="hud-title">Greater Tokyo Rail Map</div>
+        <div class="hud-sub" id="hudHint">Hover any line to highlight · Click to pin · Scroll to zoom</div>
+      </div>
+      <div class="active-indicator" id="activeIndicator">
+        <span class="swatch-pill" id="activeSwatch"></span>
+        <span class="active-line-name" id="activeName"></span>
+        <span class="active-line-op" id="activeOp"></span>
+      </div>
+    </div>
+    <div class="pinned-bar" id="pinnedBar"></div>
+  </div>
+
+  <div id="tooltip" aria-hidden="true">
+    <div class="tt-bar" id="ttBar"></div>
+    <div>
+      <div class="tt-name" id="ttName"></div>
+      <div class="tt-op" id="ttOp"></div>
+    </div>
+  </div>
+
+  <div id="touchCard" aria-live="polite">
+    <div class="tc-bar" id="tcBar"></div>
+    <div class="tc-info">
+      <div class="tc-name" id="tcName"></div>
+      <div class="tc-op" id="tcOp"></div>
+    </div>
+    <button class="tc-btn" id="tcPinBtn">Pin</button>
+    <button class="tc-close" id="tcCloseBtn" aria-label="Close">×</button>
+  </div>
+
+  <aside class="drawer" id="drawer" aria-label="Rail line directory">
+    <div class="drawer-handle"></div>
+    <div class="drawer-head">
+      <div class="drawer-head-row">
+        <span class="drawer-title" id="drawerCount">Rail Lines</span>
+        <button class="drawer-close" id="btnCloseDrawer" title="Close">×</button>
+      </div>
+      <input class="search-input" id="searchInput" type="search" placeholder="Search line (e.g. Yamanote, Mita, Ginza)…" />
+      <div class="op-filters" id="opFilters"></div>
+    </div>
+    <div class="line-list" id="lineList"></div>
+  </aside>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="btnZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+      <div class="ctrl-sep"></div>
+      <span class="zoom-readout" id="zoomReadout">100%</span>
+      <div class="ctrl-sep"></div>
+      <button class="ctrl-btn" id="btnZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+      <div class="ctrl-sep"></div>
+      <button class="ctrl-btn" id="btnFit" title="Fit entire map">Fit</button>
+    </div>
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="btnAllColor" title="Toggle full color map">All Colors</button>
+      <div class="ctrl-sep"></div>
+      <button class="ctrl-btn" id="btnDrawer" title="Browse all rail lines">Lines</button>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const isCoarsePointer = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    const hudHint = document.getElementById("hudHint");
+    if (isCoarsePointer) {
+      hudHint.textContent = "Tap any line to highlight · Pinch to zoom";
+    }
+
+    const viewport = document.getElementById("viewport");
+    const canvas = document.getElementById("mapCanvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    const loader = document.getElementById("loader");
+    const loaderMsg = document.getElementById("loaderMsg");
+    const brandBadge = document.getElementById("brandBadge");
+    const activeIndicator = document.getElementById("activeIndicator");
+    const activeSwatch = document.getElementById("activeSwatch");
+    const activeName = document.getElementById("activeName");
+    const activeOp = document.getElementById("activeOp");
+    const pinnedBar = document.getElementById("pinnedBar");
+
+    const tooltip = document.getElementById("tooltip");
+    const ttBar = document.getElementById("ttBar");
+    const ttName = document.getElementById("ttName");
+    const ttOp = document.getElementById("ttOp");
+
+    const touchCard = document.getElementById("touchCard");
+    const tcBar = document.getElementById("tcBar");
+    const tcName = document.getElementById("tcName");
+    const tcOp = document.getElementById("tcOp");
+    const tcPinBtn = document.getElementById("tcPinBtn");
+    const tcCloseBtn = document.getElementById("tcCloseBtn");
+
+    const zoomReadout = document.getElementById("zoomReadout");
+    const btnZoomIn = document.getElementById("btnZoomIn");
+    const btnZoomOut = document.getElementById("btnZoomOut");
+    const btnFit = document.getElementById("btnFit");
+    const btnAllColor = document.getElementById("btnAllColor");
+    const btnDrawer = document.getElementById("btnDrawer");
+    const btnCloseDrawer = document.getElementById("btnCloseDrawer");
+    const drawer = document.getElementById("drawer");
+    const drawerCount = document.getElementById("drawerCount");
+    const searchInput = document.getElementById("searchInput");
+    const opFilters = document.getElementById("opFilters");
+    const lineList = document.getElementById("lineList");
+
+    let MAP_W = 2944;
+    let MAP_H = 2004;
+    let allLines = [];
+    const lineById = new Map();
+
+    let grayImg = null;
+    let colorImg = null;
+    let lineIds = null;      // Uint8Array(MAP_W * MAP_H)
+    let colorBytes = null;   // Uint8ClampedArray(MAP_W * MAP_H * 4)
+
+    // LRU sprite cache (keeps mobile Safari memory usage super low!)
+    const MAX_SPRITES = 32;
+    const spriteCache = new Map();
+
+    // Camera state
+    let scale = 1;
+    let minScale = 0.15;
+    let maxScale = 4.5;
+    let offsetX = 0;
+    let offsetY = 0;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    // Highlight & selection state
+    let hoveredId = 0;       // desktop hover
+    let selectedId = 0;      // touch tap selection
+    let sidebarHoverId = 0;
+    const pinnedIds = new Set();
+    let showAllColor = false;
+
+    // Multi-touch & pointer state
+    const activePointers = new Map(); // pointerId -> { x, y, type }
+    let gestureMode = "none";         // "none" | "pan" | "pinch"
+    let didMove = false;
+    let panStartX = 0, panStartY = 0, panOffX = 0, panOffY = 0;
+    let pinchStartDist = 0, pinchStartScale = 1;
+    let pinchMidMapX = 0, pinchMidMapY = 0;
+    let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
+    let lastClientX = 0, lastClientY = 0;
+    let rafPending = false;
+
+    function isMobileViewport() {
+      return window.innerWidth <= 720;
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Failed to load " + src));
+        img.src = src;
+      });
+    }
+
+    function getLineSprite(id) {
+      if (spriteCache.has(id)) {
+        const val = spriteCache.get(id);
+        spriteCache.delete(id);
+        spriteCache.set(id, val);
+        return val;
+      }
+      const ln = lineById.get(id);
+      if (!ln) return null;
+      const [x0, y0, x1, y1] = ln.bbox;
+      const bw = x1 - x0 + 1;
+      const bh = y1 - y0 + 1;
+      const sc = document.createElement("canvas");
+      sc.width = bw;
+      sc.height = bh;
+      const sctx = sc.getContext("2d");
+      const out = sctx.createImageData(bw, bh);
+      const dst = out.data;
+
+      for (let y = 0; y < bh; y++) {
+        const srcRow = (y0 + y) * MAP_W + x0;
+        const dstRow = y * bw;
+        for (let x = 0; x < bw; x++) {
+          const si = srcRow + x;
+          if (lineIds[si] === id) {
+            const p = si << 2;
+            const dp = (dstRow + x) << 2;
+            dst[dp]     = colorBytes[p];
+            dst[dp + 1] = colorBytes[p + 1];
+            dst[dp + 2] = colorBytes[p + 2];
+            dst[dp + 3] = colorBytes[p + 3];
+          }
+        }
+      }
+      sctx.putImageData(out, 0, 0);
+      const entry = { canvas: sc, x: x0, y: y0 };
+      spriteCache.set(id, entry);
+      if (spriteCache.size > MAX_SPRITES) {
+        const oldestKey = spriteCache.keys().next().value;
+        if (!pinnedIds.has(oldestKey)) spriteCache.delete(oldestKey);
+      }
+      return entry;
+    }
+
+    function resizeCanvas() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = viewport.clientWidth;
+      const h = viewport.clientHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      minScale = Math.min((w - 16) / MAP_W, (h - 16) / MAP_H) * 0.85;
+      clampCamera();
+      requestDraw();
+    }
+
+    function fitToScreen() {
+      const w = viewport.clientWidth;
+      const h = viewport.clientHeight;
+      const pad = isMobileViewport() ? 10 : 28;
+      scale = Math.min((w - pad * 2) / MAP_W, (h - pad * 2) / MAP_H);
+      offsetX = (w - MAP_W * scale) / 2;
+      offsetY = (h - MAP_H * scale) / 2;
+      updateZoomReadout();
+      requestDraw();
+    }
+
+    function focusLine(ln) {
+      const [x0, y0, x1, y1] = ln.bbox;
+      const bw = Math.max(260, x1 - x0);
+      const bh = Math.max(220, y1 - y0);
+      const w = viewport.clientWidth;
+      const h = viewport.clientHeight;
+      const fill = isMobileViewport() ? 0.78 : 0.62;
+      const targetScale = Math.min(2.4, Math.max(minScale * 1.15, Math.min((w * fill) / bw, (h * fill) / bh)));
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      scale = targetScale;
+      offsetX = w / 2 - cx * scale;
+      offsetY = h / 2 - cy * scale;
+      clampCamera();
+      updateZoomReadout();
+      requestDraw();
+    }
+
+    function clampCamera() {
+      const w = viewport.clientWidth;
+      const h = viewport.clientHeight;
+      const mw = MAP_W * scale;
+      const mh = MAP_H * scale;
+      const margin = isMobileViewport() ? 60 : 120;
+      if (mw < w) {
+        offsetX = (w - mw) / 2;
+      } else {
+        offsetX = Math.min(margin, Math.max(w - mw - margin, offsetX));
+      }
+      if (mh < h) {
+        offsetY = (h - mh) / 2;
+      } else {
+        offsetY = Math.min(margin, Math.max(h - mh - margin, offsetY));
+      }
+    }
+
+    function zoomAt(factor, cx, cy) {
+      const prev = scale;
+      scale = Math.min(maxScale, Math.max(minScale, scale * factor));
+      const ratio = scale / prev;
+      offsetX = cx - (cx - offsetX) * ratio;
+      offsetY = cy - (cy - offsetY) * ratio;
+      clampCamera();
+      updateZoomReadout();
+      requestDraw();
+    }
+
+    function updateZoomReadout() {
+      zoomReadout.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    function screenToMap(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - offsetX) / scale,
+        y: (clientY - rect.top - offsetY) / scale,
+      };
+    }
+
+    // Magnetic line picker: wider screen radius (22px) for touch fingertips, 11px for mouse
+    function pickLineAt(mx, my, screenRadiusPx = 11) {
+      const ix = Math.round(mx);
+      const iy = Math.round(my);
+      if (ix < 0 || iy < 0 || ix >= MAP_W || iy >= MAP_H) return 0;
+
+      const direct = lineIds[iy * MAP_W + ix];
+      if (direct) return direct;
+
+      const maxR = Math.max(6, Math.min(44, Math.round(screenRadiusPx / scale)));
+      for (let r = 1; r <= maxR; r++) {
+        let bestId = 0;
+        let bestD2 = 1e9;
+        const yTop = iy - r;
+        const yBot = iy + r;
+        const xLeft = ix - r;
+        const xRight = ix + r;
+
+        if (yTop >= 0) {
+          const row = yTop * MAP_W;
+          const a = Math.max(0, xLeft), b = Math.min(MAP_W - 1, xRight);
+          for (let x = a; x <= b; x++) {
+            const id = lineIds[row + x];
+            if (id) {
+              const d2 = (x - mx) * (x - mx) + (yTop - my) * (yTop - my);
+              if (d2 < bestD2) { bestD2 = d2; bestId = id; }
+            }
+          }
+        }
+        if (yBot < MAP_H) {
+          const row = yBot * MAP_W;
+          const a = Math.max(0, xLeft), b = Math.min(MAP_W - 1, xRight);
+          for (let x = a; x <= b; x++) {
+            const id = lineIds[row + x];
+            if (id) {
+              const d2 = (x - mx) * (x - mx) + (yBot - my) * (yBot - my);
+              if (d2 < bestD2) { bestD2 = d2; bestId = id; }
+            }
+          }
+        }
+        const ya = Math.max(0, yTop + 1), yb = Math.min(MAP_H - 1, yBot - 1);
+        if (xLeft >= 0) {
+          for (let y = ya; y <= yb; y++) {
+            const id = lineIds[y * MAP_W + xLeft];
+            if (id) {
+              const d2 = (xLeft - mx) * (xLeft - mx) + (y - my) * (y - my);
+              if (d2 < bestD2) { bestD2 = d2; bestId = id; }
+            }
+          }
+        }
+        if (xRight < MAP_W) {
+          for (let y = ya; y <= yb; y++) {
+            const id = lineIds[y * MAP_W + xRight];
+            if (id) {
+              const d2 = (xRight - mx) * (xRight - mx) + (y - my) * (y - my);
+              if (d2 < bestD2) { bestD2 = d2; bestId = id; }
+            }
+          }
+        }
+        if (bestId) return bestId;
+      }
+      return 0;
+    }
+
+    function requestDraw() {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(render);
+    }
+
+    function render() {
+      rafPending = false;
+      if (!grayImg) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#e9ecef";
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.setTransform(scale * dpr, 0, 0, scale * dpr, offsetX * dpr, offsetY * dpr);
+      ctx.imageSmoothingEnabled = scale < 2.2;
+      ctx.imageSmoothingQuality = "high";
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, MAP_W, MAP_H);
+      ctx.drawImage(grayImg, 0, 0);
+
+      if (showAllColor) {
+        ctx.drawImage(colorImg, 0, 0);
+      } else {
+        for (const pid of pinnedIds) {
+          const sp = getLineSprite(pid);
+          if (sp) ctx.drawImage(sp.canvas, sp.x, sp.y);
+        }
+        const activeId = sidebarHoverId || hoveredId || selectedId;
+        if (activeId && !pinnedIds.has(activeId)) {
+          const sp = getLineSprite(activeId);
+          if (sp) ctx.drawImage(sp.canvas, sp.x, sp.y);
+        }
+      }
+    }
+
+    function updateTouchCard() {
+      const ln = selectedId ? lineById.get(selectedId) : null;
+      if (ln) {
+        tcBar.style.background = ln.color;
+        tcName.textContent = ln.name;
+        tcOp.textContent = ln.operator;
+        const isPinned = pinnedIds.has(selectedId);
+        tcPinBtn.textContent = isPinned ? "Pinned" : "Pin";
+        tcPinBtn.classList.toggle("pinned", isPinned);
+        brandBadge.style.background = ln.color;
+        touchCard.classList.add("visible");
+      } else {
+        touchCard.classList.remove("visible");
+        if (!hoveredId && !sidebarHoverId) {
+          brandBadge.style.background = "#0f172a";
+        }
+      }
+    }
+
+    function updateHoverUI(id, clientX, clientY, fromMap) {
+      const ln = id ? lineById.get(id) : null;
+      if (ln) {
+        activeIndicator.classList.add("visible");
+        activeSwatch.style.background = ln.color;
+        activeName.textContent = ln.name;
+        activeOp.textContent = ln.operator;
+        brandBadge.style.background = ln.color;
+        viewport.classList.toggle("hovering-line", fromMap);
+
+        if (fromMap && !isMobileViewport()) {
+          ttBar.style.background = ln.color;
+          ttName.textContent = ln.name;
+          ttOp.textContent = pinnedIds.has(id)
+            ? `${ln.operator} · Pinned (click to unpin)`
+            : `${ln.operator} · Click to pin`;
+          tooltip.classList.add("visible");
+          positionTooltip(clientX, clientY);
+        } else {
+          tooltip.classList.remove("visible");
+        }
+      } else {
+        activeIndicator.classList.remove("visible");
+        if (!selectedId) brandBadge.style.background = "#0f172a";
+        viewport.classList.remove("hovering-line");
+        tooltip.classList.remove("visible");
+      }
+    }
+
+    function positionTooltip(cx, cy) {
+      const pad = 16;
+      const tw = tooltip.offsetWidth || 200;
+      const th = tooltip.offsetHeight || 44;
+      let tx = cx + 16;
+      let ty = cy - th - 12;
+      if (tx + tw + pad > window.innerWidth) tx = cx - tw - 16;
+      if (ty < pad) ty = cy + 18;
+      tooltip.style.left = `${Math.max(pad, tx)}px`;
+      tooltip.style.top = `${Math.max(pad, ty)}px`;
+    }
+
+    function renderPinnedBar() {
+      pinnedBar.innerHTML = "";
+      if (pinnedIds.size === 0) {
+        pinnedBar.classList.remove("visible");
+      } else {
+        pinnedBar.classList.add("visible");
+        for (const id of pinnedIds) {
+          const ln = lineById.get(id);
+          if (!ln) continue;
+          const chip = document.createElement("button");
+          chip.className = "pin-chip";
+          chip.innerHTML = `<span class="dot" style="background:${ln.color}"></span><span>${ln.name}</span><span class="x">×</span>`;
+          chip.addEventListener("click", () => {
+            pinnedIds.delete(id);
+            renderPinnedBar();
+            syncDrawerPinned();
+            updateTouchCard();
+            requestDraw();
+          });
+          pinnedBar.appendChild(chip);
+        }
+        const clr = document.createElement("button");
+        clr.className = "pin-clear";
+        clr.textContent = "Clear all";
+        clr.addEventListener("click", () => {
+          pinnedIds.clear();
+          selectedId = 0;
+          renderPinnedBar();
+          syncDrawerPinned();
+          updateTouchCard();
+          requestDraw();
+        });
+        pinnedBar.appendChild(clr);
+      }
+    }
+
+    function setDrawerOpen(open) {
+      drawer.classList.toggle("open", open);
+      btnDrawer.classList.toggle("active", open);
+      document.body.classList.toggle("drawer-open", open);
+      if (open && !isMobileViewport()) searchInput.focus();
+    }
+
+    // Sidebar / bottom-sheet directory
+    let activeOpFilter = "All";
+    let sortedLines = [];
+    const majorOps = ["All", "JR East", "JR Central", "Tokyo Metro", "Toei", "Tokyu", "Keio", "Odakyu", "Seibu", "Tobu", "Keisei", "Keikyu", "Sotetsu", "Other"];
+    const knownMajor = new Set(majorOps.slice(1, -1));
+
+    function buildOpFilters() {
+      opFilters.innerHTML = "";
+      for (const op of majorOps) {
+        const b = document.createElement("button");
+        b.className = "op-pill" + (op === activeOpFilter ? " active" : "");
+        b.textContent = op;
+        b.addEventListener("click", () => {
+          activeOpFilter = op;
+          buildOpFilters();
+          renderLineList();
+        });
+        opFilters.appendChild(b);
+      }
+    }
+
+    function renderLineList() {
+      const q = searchInput.value.trim().toLowerCase();
+      lineList.innerHTML = "";
+      let shown = 0;
+      for (const ln of sortedLines) {
+        if (activeOpFilter !== "All") {
+          if (activeOpFilter === "Other") {
+            if (knownMajor.has(ln.operator)) continue;
+          } else if (ln.operator !== activeOpFilter) {
+            continue;
+          }
+        }
+        if (q && !ln.name.toLowerCase().includes(q) && !ln.operator.toLowerCase().includes(q)) {
+          continue;
+        }
+        shown++;
+        const row = document.createElement("div");
+        row.className = "line-row" + (pinnedIds.has(ln.id) ? " pinned" : "");
+        row.dataset.id = ln.id;
+        row.innerHTML = `
+          <span class="sw" style="background:${ln.color}"></span>
+          <span class="nm">${ln.name}</span>
+          <span class="op">${ln.operator}</span>
+          <span class="pin-dot"></span>
+        `;
+        row.addEventListener("mouseenter", () => {
+          if (isCoarsePointer) return;
+          sidebarHoverId = ln.id;
+          updateHoverUI(ln.id, 0, 0, false);
+          requestDraw();
+        });
+        row.addEventListener("mouseleave", () => {
+          if (isCoarsePointer) return;
+          sidebarHoverId = 0;
+          updateHoverUI(hoveredId, lastClientX, lastClientY, false);
+          requestDraw();
+        });
+        row.addEventListener("click", () => {
+          if (isMobileViewport() || isCoarsePointer) {
+            selectedId = ln.id;
+            if (showAllColor) {
+              showAllColor = false;
+              btnAllColor.classList.remove("active");
+            }
+            focusLine(ln);
+            updateTouchCard();
+            setDrawerOpen(false);
+          } else {
+            if (pinnedIds.has(ln.id)) {
+              pinnedIds.delete(ln.id);
+            } else {
+              pinnedIds.add(ln.id);
+              if (showAllColor) {
+                showAllColor = false;
+                btnAllColor.classList.remove("active");
+              }
+              focusLine(ln);
+            }
+            renderPinnedBar();
+            syncDrawerPinned();
+          }
+          requestDraw();
+        });
+        lineList.appendChild(row);
+      }
+      drawerCount.textContent = `Rail Lines (${shown} / ${allLines.length})`;
+    }
+
+    function syncDrawerPinned() {
+      for (const row of lineList.children) {
+        const id = Number(row.dataset.id);
+        row.classList.toggle("pinned", pinnedIds.has(id));
+      }
+    }
+
+    // Touch card buttons
+    tcPinBtn.addEventListener("click", () => {
+      if (!selectedId) return;
+      if (pinnedIds.has(selectedId)) pinnedIds.delete(selectedId);
+      else pinnedIds.add(selectedId);
+      renderPinnedBar();
+      syncDrawerPinned();
+      updateTouchCard();
+      requestDraw();
+    });
+    tcCloseBtn.addEventListener("click", () => {
+      selectedId = 0;
+      updateTouchCard();
+      requestDraw();
+    });
+
+    // Multi-touch + Mouse Pointer Engine
+    function startPinchFromPointers() {
+      const pts = Array.from(activePointers.values());
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      pinchStartDist = Math.max(10, Math.hypot(dx, dy));
+      pinchStartScale = scale;
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const rect = canvas.getBoundingClientRect();
+      pinchMidMapX = (midX - rect.left - offsetX) / scale;
+      pinchMidMapY = (midY - rect.top - offsetY) / scale;
+      gestureMode = "pinch";
+      didMove = true;
+      tooltip.classList.remove("visible");
+    }
+
+    viewport.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      viewport.setPointerCapture(e.pointerId);
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+
+      if (activePointers.size === 1) {
+        gestureMode = "pan";
+        didMove = false;
+        panStartX = e.clientX;
+        panStartY = e.clientY;
+        panOffX = offsetX;
+        panOffY = offsetY;
+      } else if (activePointers.size === 2) {
+        startPinchFromPointers();
+      }
+    });
+
+    viewport.addEventListener("pointermove", (e) => {
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+      }
+
+      if (activePointers.size >= 2 && gestureMode === "pinch") {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const rect = canvas.getBoundingClientRect();
+        scale = Math.min(maxScale, Math.max(minScale, pinchStartScale * (dist / pinchStartDist)));
+        offsetX = (midX - rect.left) - pinchMidMapX * scale;
+        offsetY = (midY - rect.top) - pinchMidMapY * scale;
+        clampCamera();
+        updateZoomReadout();
+        requestDraw();
+        return;
+      }
+
+      if (activePointers.size === 1 && gestureMode === "pan") {
+        const dx = e.clientX - panStartX;
+        const dy = e.clientY - panStartY;
+        const thresh = e.pointerType === "touch" ? 7 : 4;
+        if (!didMove && Math.hypot(dx, dy) > thresh) {
+          didMove = true;
+          viewport.classList.add("dragging");
+          tooltip.classList.remove("visible");
+        }
+        if (didMove) {
+          offsetX = panOffX + dx;
+          offsetY = panOffY + dy;
+          clampCamera();
+          requestDraw();
+          return;
+        }
+      }
+
+      // Desktop mouse hover (never fires for touch)
+      if (e.pointerType === "mouse" && lineIds && activePointers.size === 0) {
+        const pt = screenToMap(e.clientX, e.clientY);
+        const id = pickLineAt(pt.x, pt.y, 11);
+        if (id !== hoveredId) {
+          hoveredId = id;
+          requestDraw();
+        }
+        updateHoverUI(id, e.clientX, e.clientY, true);
+      }
+    });
+
+    function handlePointerRelease(e) {
+      const wasTouch = e.pointerType === "touch" || e.pointerType === "pen";
+      const prevSize = activePointers.size;
+      activePointers.delete(e.pointerId);
+
+      if (activePointers.size === 1 && prevSize >= 2) {
+        // Seamless handoff from 2-finger pinch back to 1-finger pan with zero jump
+        const rem = Array.from(activePointers.values())[0];
+        gestureMode = "pan";
+        panStartX = rem.x;
+        panStartY = rem.y;
+        panOffX = offsetX;
+        panOffY = offsetY;
+        didMove = true;
+        return;
+      }
+
+      if (activePointers.size === 0) {
+        const wasTap = !didMove && gestureMode === "pan";
+        gestureMode = "none";
+        viewport.classList.remove("dragging");
+
+        if (wasTap && lineIds) {
+          const rect = canvas.getBoundingClientRect();
+          if (wasTouch) {
+            const now = Date.now();
+            const isDoubleTap = (now - lastTapTime) < 300 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 28;
+            lastTapTime = now;
+            lastTapX = e.clientX;
+            lastTapY = e.clientY;
+            if (isDoubleTap) {
+              zoomAt(1.75, e.clientX - rect.left, e.clientY - rect.top);
+              return;
+            }
+            const pt = screenToMap(e.clientX, e.clientY);
+            const id = pickLineAt(pt.x, pt.y, 22);
+            if (id) {
+              if (showAllColor) {
+                showAllColor = false;
+                btnAllColor.classList.remove("active");
+              }
+              selectedId = (selectedId === id) ? 0 : id;
+            } else {
+              selectedId = 0;
+            }
+            updateTouchCard();
+            requestDraw();
+          } else {
+            // Mouse click toggles pin
+            const pt = screenToMap(e.clientX, e.clientY);
+            const id = pickLineAt(pt.x, pt.y, 11);
+            if (id) {
+              if (pinnedIds.has(id)) pinnedIds.delete(id);
+              else pinnedIds.add(id);
+              renderPinnedBar();
+              syncDrawerPinned();
+              updateHoverUI(id, e.clientX, e.clientY, true);
+              requestDraw();
+            }
+          }
+        }
+      }
+    }
+
+    viewport.addEventListener("pointerup", handlePointerRelease);
+    viewport.addEventListener("pointercancel", handlePointerRelease);
+
+    viewport.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse" && activePointers.size === 0) {
+        hoveredId = 0;
+        updateHoverUI(0, 0, 0, false);
+        requestDraw();
+      }
+    });
+
+    viewport.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const factor = Math.exp(-e.deltaY * 0.0014);
+      zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
+    }, { passive: false });
+
+    viewport.addEventListener("dblclick", (e) => {
+      if (isCoarsePointer) return;
+      const rect = canvas.getBoundingClientRect();
+      zoomAt(1.6, e.clientX - rect.left, e.clientY - rect.top);
+    });
+
+    btnZoomIn.addEventListener("click", () => zoomAt(1.35, viewport.clientWidth / 2, viewport.clientHeight / 2));
+    btnZoomOut.addEventListener("click", () => zoomAt(1 / 1.35, viewport.clientWidth / 2, viewport.clientHeight / 2));
+    btnFit.addEventListener("click", fitToScreen);
+    btnAllColor.addEventListener("click", () => {
+      showAllColor = !showAllColor;
+      btnAllColor.classList.toggle("active", showAllColor);
+      requestDraw();
+    });
+    btnDrawer.addEventListener("click", () => setDrawerOpen(!drawer.classList.contains("open")));
+    btnCloseDrawer.addEventListener("click", () => setDrawerOpen(false));
+    searchInput.addEventListener("input", renderLineList);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (drawer.classList.contains("open")) {
+          setDrawerOpen(false);
+        } else if (pinnedIds.size > 0 || selectedId) {
+          pinnedIds.clear();
+          selectedId = 0;
+          renderPinnedBar();
+          syncDrawerPinned();
+          updateTouchCard();
+          requestDraw();
+        }
+      }
+    });
+    window.addEventListener("resize", resizeCanvas);
+
+    // Hybrid loader: uses fast parallel PNGs over HTTP/HTTPS (GitHub Pages),
+    // and transparently falls back to local map_data.js when opened via file://
+    async function loadDataset() {
+      if (location.protocol === "file:") {
+        await loadScript("map_data.js");
+        const d = window.TOKYO_RAIL_DATA;
+        return {
+          width: d.width,
+          height: d.height,
+          lines: d.lines,
+          graySrc: d.grayPng,
+          colorSrc: d.colorPng,
+          idsSrc: d.idsPng,
+        };
+      }
+      const resp = await fetch("assets/lines.json");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} loading assets/lines.json`);
+      const meta = await resp.json();
+      return {
+        width: meta.width,
+        height: meta.height,
+        lines: meta.lines,
+        graySrc: "assets/map_gray.png",
+        colorSrc: "assets/map_color.png",
+        idsSrc: "assets/line_ids.png",
+      };
+    }
+
+    async function init() {
+      const ds = await loadDataset();
+      MAP_W = ds.width;
+      MAP_H = ds.height;
+      allLines = ds.lines;
+      for (const ln of allLines) lineById.set(ln.id, ln);
+      sortedLines = [...allLines].sort((a, b) => a.name.localeCompare(b.name));
+
+      const [gImg, cImg, idImg] = await Promise.all([
+        loadImage(ds.graySrc),
+        loadImage(ds.colorSrc),
+        loadImage(ds.idsSrc),
+      ]);
+      grayImg = gImg;
+      colorImg = cImg;
+
+      const tmp = document.createElement("canvas");
+      tmp.width = MAP_W;
+      tmp.height = MAP_H;
+      const tctx = tmp.getContext("2d", { willReadFrequently: true });
+
+      tctx.drawImage(idImg, 0, 0);
+      const idRgba = tctx.getImageData(0, 0, MAP_W, MAP_H).data;
+      lineIds = new Uint8Array(MAP_W * MAP_H);
+      for (let i = 0, p = 0; i < lineIds.length; i++, p += 4) {
+        lineIds[i] = idRgba[p];
+      }
+
+      tctx.clearRect(0, 0, MAP_W, MAP_H);
+      tctx.drawImage(cImg, 0, 0);
+      colorBytes = tctx.getImageData(0, 0, MAP_W, MAP_H).data;
+
+      buildOpFilters();
+      renderLineList();
+      resizeCanvas();
+      fitToScreen();
+      loader.classList.add("hidden");
+    }
+
+    init().catch((err) => {
+      console.error(err);
+      loaderMsg.style.color = "#dc2626";
+      loaderMsg.textContent = "Failed to load map data: " + err.message;
+    });
+  })();
+  </script>
+</body>
+</html>

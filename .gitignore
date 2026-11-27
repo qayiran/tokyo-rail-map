@@ -1,0 +1,4 @@
+# Local offline file:// fallback bundle (GitHub Pages serves lightweight assets/*.png directly)
+map_data.js
+.DS_Store
+Thumbs.db
