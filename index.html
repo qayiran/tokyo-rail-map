@@ -172,22 +172,29 @@
       flex-shrink: 0;
     }
 
-    /* Pinned lines chips bar */
+    /* Pinned lines collapsible widget */
     .pinned-bar {
       pointer-events: auto;
       display: none;
-      flex-wrap: wrap;
-      align-items: center;
+      flex-direction: column;
+      align-items: flex-start;
       gap: 6px;
       max-width: 680px;
     }
     .pinned-bar.visible { display: flex; }
 
-    .pin-chip {
+    .pinned-controls {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 10px;
+      flex-wrap: wrap;
+    }
+
+    .pin-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
       background: var(--surface);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
@@ -195,15 +202,85 @@
       border-radius: 999px;
       font-family: inherit;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--text);
       box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
       cursor: pointer;
+      transition: background 0.12s ease, transform 0.12s ease;
+    }
+    .pin-toggle:hover { background: #fff; }
+    .pin-dots {
+      display: inline-flex;
+      align-items: center;
+    }
+    .pin-dots span {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1.5px solid #fff;
+      margin-left: -3px;
+      flex-shrink: 0;
+    }
+    .pin-dots span:first-child { margin-left: 0; }
+    .pin-chevron {
+      font-size: 10px;
+      color: var(--muted);
+      transition: transform 0.18s ease;
+      display: inline-block;
+    }
+    .pin-toggle.open .pin-chevron { transform: rotate(180deg); }
+
+    .pinned-list {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      max-height: 220px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      max-width: 100%;
+    }
+    .pinned-list.open { display: flex; }
+
+    .pin-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+      cursor: pointer;
       transition: transform 0.12s ease, background 0.12s ease;
+      max-width: 100%;
     }
     .pin-chip:hover { background: #fff; transform: translateY(-1px); }
     .pin-chip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-    .pin-chip .x { margin-left: 2px; color: var(--muted); font-weight: 700; }
+    .pin-chip .lbl {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pin-chip .x {
+      margin-left: 2px;
+      color: var(--muted);
+      font-weight: 700;
+      padding: 0 3px;
+      border-radius: 999px;
+    }
+    .pin-chip .x:hover { background: rgba(15, 23, 42, 0.08); color: var(--text); }
 
     .pin-clear {
       padding: 6px 11px;
@@ -215,6 +292,7 @@
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
     }
     .pin-clear:hover { background: #1e293b; }
 
@@ -562,6 +640,7 @@
       .hud-sub { font-size: 11px; }
       .active-indicator { display: none !important; } /* shown cleanly in #touchCard on mobile */
       .pinned-bar { max-width: 100%; }
+      .pinned-list { max-height: 32dvh; }
       .pin-chip { padding: 5px 9px; font-size: 11.5px; }
 
       .controls {
@@ -744,6 +823,7 @@
     let selectedId = 0;      // touch tap selection
     let sidebarHoverId = 0;
     const pinnedIds = new Set();
+    let pinnedListOpen = false;
     let showAllColor = false;
 
     // Multi-touch & pointer state
@@ -1071,37 +1151,108 @@
     function renderPinnedBar() {
       pinnedBar.innerHTML = "";
       if (pinnedIds.size === 0) {
+        pinnedListOpen = false;
         pinnedBar.classList.remove("visible");
-      } else {
-        pinnedBar.classList.add("visible");
-        for (const id of pinnedIds) {
-          const ln = lineById.get(id);
-          if (!ln) continue;
+        return;
+      }
+      pinnedBar.classList.add("visible");
+
+      const controlsRow = document.createElement("div");
+      controlsRow.className = "pinned-controls";
+
+      if (pinnedIds.size === 1) {
+        // Single pinned line: show directly on 1 compact row with quick unpin
+        const onlyId = Array.from(pinnedIds)[0];
+        const ln = lineById.get(onlyId);
+        if (ln) {
           const chip = document.createElement("button");
           chip.className = "pin-chip";
-          chip.innerHTML = `<span class="dot" style="background:${ln.color}"></span><span>${ln.name}</span><span class="x">×</span>`;
+          chip.innerHTML = `<span class="dot" style="background:${ln.color}"></span><span class="lbl">${ln.name}</span><span class="x" title="Unpin">×</span>`;
           chip.addEventListener("click", () => {
-            pinnedIds.delete(id);
+            pinnedIds.delete(onlyId);
             renderPinnedBar();
             syncDrawerPinned();
             updateTouchCard();
             requestDraw();
           });
-          pinnedBar.appendChild(chip);
+          controlsRow.appendChild(chip);
         }
-        const clr = document.createElement("button");
-        clr.className = "pin-clear";
-        clr.textContent = "Clear all";
-        clr.addEventListener("click", () => {
-          pinnedIds.clear();
-          selectedId = 0;
-          renderPinnedBar();
-          syncDrawerPinned();
-          updateTouchCard();
-          requestDraw();
-        });
-        pinnedBar.appendChild(clr);
+        pinnedBar.appendChild(controlsRow);
+        return;
       }
+
+      // 2+ pinned lines: compact 1-row collapsible toggle pill + Clear button
+      const toggleBtn = document.createElement("button");
+      toggleBtn.className = "pin-toggle" + (pinnedListOpen ? " open" : "");
+      toggleBtn.setAttribute("aria-expanded", String(pinnedListOpen));
+
+      const dots = document.createElement("span");
+      dots.className = "pin-dots";
+      const idsArr = Array.from(pinnedIds);
+      for (const id of idsArr.slice(0, 6)) {
+        const ln = lineById.get(id);
+        if (!ln) continue;
+        const d = document.createElement("span");
+        d.style.background = ln.color;
+        dots.appendChild(d);
+      }
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = `${pinnedIds.size} pinned`;
+
+      const chev = document.createElement("span");
+      chev.className = "pin-chevron";
+      chev.textContent = "▾";
+
+      toggleBtn.append(dots, labelSpan, chev);
+      toggleBtn.addEventListener("click", () => {
+        pinnedListOpen = !pinnedListOpen;
+        renderPinnedBar();
+      });
+      controlsRow.appendChild(toggleBtn);
+
+      const clr = document.createElement("button");
+      clr.className = "pin-clear";
+      clr.textContent = "Clear all";
+      clr.addEventListener("click", () => {
+        pinnedIds.clear();
+        selectedId = 0;
+        pinnedListOpen = false;
+        renderPinnedBar();
+        syncDrawerPinned();
+        updateTouchCard();
+        requestDraw();
+      });
+      controlsRow.appendChild(clr);
+      pinnedBar.appendChild(controlsRow);
+
+      // Expandable scrollable list of pinned chips (stays closed until tapped!)
+      const listBox = document.createElement("div");
+      listBox.className = "pinned-list" + (pinnedListOpen ? " open" : "");
+      for (const id of idsArr) {
+        const ln = lineById.get(id);
+        if (!ln) continue;
+        const chip = document.createElement("div");
+        chip.className = "pin-chip";
+        chip.innerHTML = `<span class="dot" style="background:${ln.color}"></span><span class="lbl">${ln.name}</span><span class="x" role="button" aria-label="Unpin ${ln.name}">×</span>`;
+        chip.addEventListener("click", (e) => {
+          if (e.target.classList.contains("x")) {
+            pinnedIds.delete(id);
+            renderPinnedBar();
+            syncDrawerPinned();
+            updateTouchCard();
+            requestDraw();
+          } else {
+            focusLine(ln);
+            if (isMobileViewport()) {
+              pinnedListOpen = false;
+              renderPinnedBar();
+            }
+          }
+        });
+        listBox.appendChild(chip);
+      }
+      pinnedBar.appendChild(listBox);
     }
 
     function setDrawerOpen(open) {
@@ -1242,6 +1393,10 @@
 
     viewport.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (pinnedListOpen) {
+        pinnedListOpen = false;
+        renderPinnedBar();
+      }
       viewport.setPointerCapture(e.pointerId);
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
@@ -1412,7 +1567,10 @@
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (drawer.classList.contains("open")) {
+        if (pinnedListOpen) {
+          pinnedListOpen = false;
+          renderPinnedBar();
+        } else if (drawer.classList.contains("open")) {
           setDrawerOpen(false);
         } else if (pinnedIds.size > 0 || selectedId) {
           pinnedIds.clear();
